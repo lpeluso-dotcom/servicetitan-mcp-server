@@ -9,6 +9,7 @@ import type { Env } from '../../env';
 import type { ToolContext, ToolDef } from '../index';
 import { reportRunIdentity } from './report-identity';
 import { backendRead } from '../../backend';
+import { ReportPathId } from './st_run_report';
 
 const REPORT_EXPIRY_MS = 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 30_000;
@@ -42,7 +43,7 @@ const runIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const st_report_start: ToolDef = {
   name: 'st_report_start', title: 'Start ServiceTitan report', permission: 'staff', isWrite: false,
   description: 'Start one ServiceTitan native report without long polling. Persists caller ownership and returns completed inline data or a resumable report_run_id. page defaults to 1 and pageSize defaults to 100 with a 5000-row cap. Use describe_report first. Source: live ST plus persisted operation state.',
-  zodSchema: { categoryId:z.union([z.string(),z.number()]), reportId:z.union([z.string(),z.number()]), parameters:z.array(z.object({name:z.string(),value:z.unknown()})), page:z.number().int().positive().optional(), pageSize:z.number().int().positive().max(5000).optional() },
+  zodSchema: { categoryId:ReportPathId, reportId:ReportPathId, parameters:z.array(z.object({name:z.string(),value:z.unknown()})), page:z.number().int().positive().optional(), pageSize:z.number().int().positive().max(5000).optional() },
   stEndpoint: { method:'POST', path:'/reporting/v2/tenant/{tid}/report-category/{cat}/reports/{reportId}/data/query', source:'live' },
   async handler(env, args: any, ctx) {
     if (!ctx.principal) throw new McpError('auth_failed', 'Authenticated identity required for resumable reports', { correlation:ctx.correlation });

@@ -4,7 +4,7 @@
 
 Report a vulnerability privately through this repository's Security tab ("Report a vulnerability"). Please do not open a public issue for a security problem. Reports are acknowledged within five business days.
 
-Every release through 0.2.0 (since the first public release, 2026-09-25) could return one customer's memberships or estimates while answering about another. The fix is described in the 0.3.0 entry of `CHANGELOG.md` ("Security").
+Every release through 0.2.0 (since the first public release, 2026-09-25) could return one customer's memberships or estimates while answering about another, and let a caller use the report tools to read from, or post to, other ServiceTitan API paths. Both fixes, and how to check past calls, are described in the 0.3.0 entry of `CHANGELOG.md` ("Security").
 
 ## Supported versions
 

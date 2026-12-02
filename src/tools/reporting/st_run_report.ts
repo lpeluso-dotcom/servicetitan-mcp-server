@@ -143,6 +143,13 @@ async function pollDataQuery(
   );
 }
 
+// These two ids are placed in the request path, so they may hold only characters that cannot change it.
+// Given as a number, an id must be a positive whole number.
+export const ReportPathId = z.union([
+  z.string().regex(/^[A-Za-z0-9_-]+$/, 'a category or report id given as text must hold only letters, digits, hyphens and underscores'),
+  z.number().int().positive(),
+]);
+
 export async function runReportQueryAsync(
   env: Env,
   ctx: { actor: string; correlation: string },
@@ -249,12 +256,10 @@ export const st_run_report: ToolDef<Args> = {
     'run is ASYNC (the old synchronous POST .../data endpoint is deprecated and no longer called): Fast reports return rows inline; slow ones are polled. This legacy convenience mode polls to a bounded ceiling (default 180s; max 240). For reports that may outlive one client request, use st_report_start -> st_report_status -> st_report_results; they never duplicate a pending submission. Source: live ST.',
   zodSchema: {
     mode: ReportMode.describe('Reporting workflow step'),
-    categoryId: z
-      .union([z.string(), z.number()])
+    categoryId: ReportPathId
       .optional()
       .describe('Report category ID — required for list_reports/describe_report/run'),
-    reportId: z
-      .union([z.string(), z.number()])
+    reportId: ReportPathId
       .optional()
       .describe('Report ID — required for describe_report/run'),
     parameters: z

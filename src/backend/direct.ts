@@ -16,11 +16,18 @@ export function stApiUrl(env: Pick<BackendEnv, 'ST_ENV'> & { ST_TENANT_ID?: stri
   if (!tenantId || tenantId === PUBLIC_TENANT_ID_PLACEHOLDER) {
     throw new McpError('config_error', 'ST_TENANT_ID is not configured; set it to your ServiceTitan tenant id');
   }
-  if (!endpoint.startsWith('/') || endpoint.startsWith('//') || endpoint.includes('\\')) return null;
+  if (!endpoint.startsWith('/') || endpoint.startsWith('//') || endpoint.includes('\\') || endpoint.includes('#')) return null;
   const base = stApiBase(env);
-  const url = new URL(rewriteTenantPlaceholders({ ST_TENANT_ID: env.ST_TENANT_ID ?? '' }, endpoint), base);
-  return url.origin === base ? url : null;
+  const rewritten = rewriteTenantPlaceholders({ ST_TENANT_ID: env.ST_TENANT_ID ?? '' }, endpoint);
+  const url = new URL(rewritten, base);
+  // Refuse a path the URL parser would rewrite: dot segments (plain or as %2e) send the request to a path the calling
+  // tool never wrote. This also refuses characters the parser percent-encodes. Only the path is compared; the query
+  // cannot change the path. Tabs and newlines are removed before the comparison because the parser drops them, and some
+  // tools put the raw ST_TENANT_ID, which may end in a newline, into the path.
+  return url.origin === base && url.pathname === rewritten.split('?')[0].replace(/[\t\n\r]/g, '') ? url : null;
 }
+
+const BAD_ENDPOINT = 'endpoint is not a plain ServiceTitan API path: it must start with a single /, hold no backslash or "#", and have a path with no "." or ".." segment and no character a URL parser rewrites';
 
 function jsonError(status: number, error: string, message: string): Response {
   return new Response(JSON.stringify({ error, message }), {
@@ -54,7 +61,7 @@ async function stFetch(env: DirectEnv, url: string, init: RequestInit): Promise<
 async function handleRead(env: DirectEnv, req: Request, url: URL): Promise<Response> {
   const endpoint = url.searchParams.get('endpoint');
   const target = endpoint ? stApiUrl(env, endpoint) : null;
-  if (!target) return jsonError(400, 'bad_endpoint', 'endpoint must be a ServiceTitan API path starting with /');
+  if (!target) return jsonError(400, 'bad_endpoint', BAD_ENDPOINT);
   if (req.method !== 'GET' && req.method !== 'POST') {
     return jsonError(405, 'method_not_allowed', '/api/st/read accepts GET or POST');
   }
@@ -94,7 +101,7 @@ async function handleWrite(env: DirectEnv, req: Request): Promise<Response> {
   const method = typeof parsed.method === 'string' ? parsed.method.toUpperCase() : '';
   const endpoint = typeof parsed.endpoint === 'string' ? parsed.endpoint : '';
   const target = endpoint ? stApiUrl(env, endpoint) : null;
-  if (!target) return jsonError(400, 'bad_endpoint', 'endpoint must be a ServiceTitan API path starting with /');
+  if (!target) return jsonError(400, 'bad_endpoint', BAD_ENDPOINT);
   if (!WRITE_METHODS.has(method)) return jsonError(400, 'bad_body', 'method must be POST, PATCH, PUT, or DELETE');
   const hasBody = method !== 'DELETE' && parsed.payload !== undefined && parsed.payload !== null;
   const res = await stFetch(env, target.toString(), {
