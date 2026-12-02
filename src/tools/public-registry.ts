@@ -33,7 +33,6 @@ import { st_create_adjustment_invoice } from './invoicing/st_create_adjustment_i
 
 import { list_memberships_active } from './memberships/list_memberships_active';
 import { list_memberships_expiring } from './memberships/list_memberships_expiring';
-import { create_recurring_service } from './memberships/create_recurring_service';
 
 import { get_call } from './calls_forms/get_call';
 import { get_form_submission } from './calls_forms/get_form_submission';
@@ -110,7 +109,7 @@ export const PUBLIC_TOOLS: readonly ToolDef<any>[] = [
   
   get_invoice, list_invoices_job, get_invoice_balance, list_unpaid_invoices, st_add_invoice_line_item, st_create_adjustment_invoice,
   
-  list_memberships_active, list_memberships_expiring, create_recurring_service,
+  list_memberships_active, list_memberships_expiring,
   
   get_call, get_form_submission,
   
@@ -146,6 +145,7 @@ export const CUT_FROM_RELEASE_1: Readonly<Record<string, string>> = {
   get_service_breakout: 'The exploded contents of a service kit are not available through ServiceTitan\'s public API.',
   opportunities_list: 'no public ServiceTitan endpoint',
   opportunity_get: 'no public ServiceTitan endpoint',
+  create_recurring_service: "Removed: ServiceTitan's public Memberships API has no endpoint that creates a recurring service. Create recurring services in ServiceTitan or through a membership sale.",
   // The source (src/tools/jobs/assign_technicians.ts) and its unit tests stay;
   // only the registration is withheld.
   assign_technicians: "Held back: ServiceTitan's appointment-assignment request contract (path and body field names) is not yet verified against a live tenant, and the two-step unassign/assign is not atomic.",

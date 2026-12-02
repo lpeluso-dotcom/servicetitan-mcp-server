@@ -61,16 +61,16 @@ new_sqlite_classes = ["OAuthFlowState"]
 crons = ["0 7 * * *"]
 
 [vars]
-MCP_SERVICE_VERSION = "0.2.0"
+MCP_SERVICE_VERSION = "0.3.0"
 # "direct" calls the ServiceTitan API straight from this Worker using the
 # ST_CLIENT_ID / ST_CLIENT_SECRET / ST_APP_KEY secrets below. This build has
 # no proxy backend option — there is no service binding to any other Worker.
 ST_BACKEND = "direct"
 ST_ENV = "production"            # "integration" targets ServiceTitan's integration environment instead
 ST_TENANT_ID = "000000000"       # your ServiceTitan tenant id
-# IANA time zone that defines "today" for tools like list_jobs_today. Unset
-# defaults to "America/New_York" in code, but set this explicitly for your
-# business.
+# IANA time zone that defines "today" for tools like list_jobs_today and the
+# list_memberships_expiring window. Unset defaults to "America/New_York" in
+# code, but set this explicitly for your business.
 ST_TIMEZONE = "America/New_York"
 # Calls per second the StRateLimiter Durable Object allows through to
 # ServiceTitan. ServiceTitan's own documented limit is 60/s per app per
@@ -81,8 +81,8 @@ ST_TIMEZONE = "America/New_York"
 # 60/s ceiling; any higher and the burst headroom alone can exceed it,
 # especially if another integration shares the same ServiceTitan app.
 ST_RATE_LIMIT_PER_SEC = "30"
-MCP_TOKEN_ROLE = "default"       # "readonly" serves only read tools to MCP_TOKEN holders
-MCP_LOCKDOWN = "false"           # "true" strips every write tool for every caller, including OAuth
+MCP_TOKEN_ROLE = "readonly"      # read tools only (also the behavior when unset); "default" turns write tools ON for MCP_TOKEN holders and is no longer the default
+MCP_LOCKDOWN = "false"           # "true" strips every write tool for every MCP_TOKEN caller, whatever MCP_TOKEN_ROLE says (OAuth callers never get write tools)
 RETENTION_DAYS = "30"            # days to keep audit_log/error_log/otel_span_queue/mcp_operations/mcp_report_queries rows (the daily cron above)
 # Optional Cloudflare Access OAuth vars (see README): SELF_ORIGIN, ALLOWED_EMAILS, ACCESS_ISSUER
 

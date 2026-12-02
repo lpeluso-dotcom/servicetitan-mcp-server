@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { readST } from '../../st';
+import { readST, rejectUnsupportedSTFilters } from '../../st';
 import type { ToolDef } from '../index';
 import { defaultShaper } from '../../response-shape';
+import { assertRowsMatchFilter } from '../filter-guard';
 
 interface Args { customerId?: number; locationId?: number; page?: number; pageSize?: number }
 
@@ -21,19 +22,22 @@ export const list_memberships_active: ToolDef<Args> = {
   isWrite: false,
   permission: "staff",
   name: 'list_memberships_active',
-  description: 'List active memberships. Source: live ST. Response is trimmed to essential fields; client-side filtered to status=Active since ST statuses param filters on the meaningless active-bool, not the status enum. Default page size 50, max 100 (capped to keep response under the MCP token limit).',
+  description: 'List active memberships. Source: live ST. Response is trimmed to essential fields; sends status=Active and re-checks each row client-side, because the ServiceTitan status filter is unreliable. locationId is refused: ServiceTitan has no location filter on memberships. An upstream_error that repeats on one retry may mean ServiceTitan ignored the customer filter: stop and give the operator the correlation ID. Default page size 50, max 100 (capped to keep response under the MCP token limit).',
   zodSchema: {
     customerId: z.number().int().positive().optional().describe('Filter by customer ID'),
-    locationId: z.number().int().positive().optional().describe('Filter by location ID'),
+    locationId: z.number().int().positive().optional().describe('Not supported: ServiceTitan has no location filter on memberships, so this is refused. Pass customerId and read locationId on each row.'),
     page: z.number().int().positive().default(1).describe('Page number'),
     pageSize: z.number().int().positive().max(100).default(50).describe('Page size, max 100 (capped to keep response under MCP token limit)'),
   },
   stEndpoint: { method: 'GET', path: '/memberships/v2/tenant/{tid}/memberships', source: 'live' },
   async handler(env, args, { actor, correlation }) {
+    rejectUnsupportedSTFilters(args as unknown as Record<string, unknown>, {
+      locationId: 'Pass customerId instead and read locationId on each row.',
+    }, correlation);
+    // ServiceTitan takes `customerIds` (plural) and ignores `customerId`.
     const query: Record<string, unknown> = {
       status: 'Active',
-      customerId: args.customerId,
-      locationId: args.locationId,
+      customerIds: args.customerId,
       page: args.page ?? 1,
       pageSize: args.pageSize ?? 50,
     };
@@ -45,6 +49,7 @@ export const list_memberships_active: ToolDef<Args> = {
       query,
     );
     const raw = data.data ?? [];
+    assertRowsMatchFilter('list_memberships_active', raw, 'customerId', args.customerId, correlation);
     const activeOnly = raw.filter((m) => m.status === 'Active');
     return {
       memberships: activeOnly.map(trim),

@@ -30,7 +30,7 @@ export interface NamedCall {
   promise: Promise<Response>;
 }
 
-function tagged(name: string, message: string): Error {
+export function tagged(name: string, message: string): Error {
   const err = new Error(message);
   err.name = name;
   return err;

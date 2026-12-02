@@ -48,7 +48,7 @@ export interface ListJobsTodayDeps {
 }
 
 
-function zonedDateParts(now: Date, tz: string): { y: number; m: number; d: number } {
+export function zonedDateParts(now: Date, tz: string): { y: number; m: number; d: number } {
   const s = new Intl.DateTimeFormat('en-CA', {
     timeZone: tz,
     year: 'numeric',

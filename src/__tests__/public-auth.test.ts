@@ -4,15 +4,23 @@ import { resolvePublicAuth } from '../public-auth';
 const req = (auth?: string) => new Request('https://w.example/mcp', { method: 'POST', headers: auth ? { authorization: auth } : {} });
 
 describe('resolvePublicAuth', () => {
-  it('accepts the configured token as the default role', async () => {
+  it('serves read tools only (readonly) when MCP_TOKEN_ROLE is unset', async () => {
     expect(await resolvePublicAuth(req('Bearer s3cret'), { MCP_TOKEN: 's3cret' } as any)).toEqual({
+      authenticated: true, role: 'readonly', actor: 'mcp-token', principal: 'mcp-token', authMode: 'mcp-token',
+    });
+  });
+
+  it('turns write tools on only for an explicit MCP_TOKEN_ROLE="default" (no longer the default)', async () => {
+    expect(await resolvePublicAuth(req('Bearer s3cret'), { MCP_TOKEN: 's3cret', MCP_TOKEN_ROLE: 'default' } as any)).toEqual({
       authenticated: true, role: 'default', actor: 'mcp-token', principal: 'mcp-token', authMode: 'mcp-token',
     });
   });
 
   it('denies a wrong, missing, or non-bearer credential', async () => {
     for (const h of ['Bearer nope', undefined, 's3cret', 'Basic s3cret']) {
-      expect((await resolvePublicAuth(req(h), { MCP_TOKEN: 's3cret' } as any)).authenticated).toBe(false);
+      const result = await resolvePublicAuth(req(h), { MCP_TOKEN: 's3cret', MCP_TOKEN_ROLE: 'default' } as any);
+      expect(result.authenticated).toBe(false);
+      expect(result.role).toBe('readonly');
     }
   });
 
@@ -49,11 +57,11 @@ describe('resolvePublicAuth', () => {
   it('accepts the bearer scheme case-insensitively (RFC 7235)', async () => {
     const lower = await resolvePublicAuth(req('bearer s3cret'), { MCP_TOKEN: 's3cret' } as any);
     expect(lower.authenticated).toBe(true);
-    expect(lower.role).toBe('default');
+    expect(lower.role).toBe('readonly');
 
     const upper = await resolvePublicAuth(req('BEARER s3cret'), { MCP_TOKEN: 's3cret' } as any);
     expect(upper.authenticated).toBe(true);
-    expect(upper.role).toBe('default');
+    expect(upper.role).toBe('readonly');
 
     const mixed = await resolvePublicAuth(req('BeArEr s3cret'), { MCP_TOKEN: 's3cret' } as any);
     expect(mixed.authenticated).toBe(true);
