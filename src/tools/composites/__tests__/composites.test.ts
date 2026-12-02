@@ -56,13 +56,13 @@ describe('customer_snapshot', () => {
     const env = makeEnv(liveOk([]));
     const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
     const eps = endpoints(env);
-    expect(eps).toHaveLength(6);
+    // No locations, so no per-location estimates read.
+    expect(eps).toHaveLength(5);
     expect(eps).toContain('/crm/v2/tenant/000000000/customers/100');
     expect(eps).toContain('/accounting/v2/tenant/000000000/invoices?customerId=100');
     expect(eps).toContain('/crm/v2/tenant/000000000/locations?customerId=100');
     expect(eps).toContain('/jpm/v2/tenant/000000000/jobs?customerId=100');
-    expect(eps).toContain('/sales/v2/tenant/000000000/estimates?customerId=100');
-    expect(eps).toContain('/memberships/v2/tenant/000000000/memberships?customerId=100&status=Active');
+    expect(eps).toContain('/memberships/v2/tenant/000000000/memberships?customerIds=100&status=Active');
     expect(result.customerId).toBe(100);
     for (const k of ['customer', 'locations', 'jobs', 'memberships', 'estimates', 'invoices']) {
       expect(result).toHaveProperty(k);
@@ -152,11 +152,11 @@ describe('customer_snapshot', () => {
     const first: any = await customer_snapshot.handler(env, { customerId: 42 }, CTX);
     expect(first._partial).toBe(true);
     expect(first.memberships).toBeNull();
-    expect(env.ST_TRANSPORT.fetch).toHaveBeenCalledTimes(6);
+    expect(env.ST_TRANSPORT.fetch).toHaveBeenCalledTimes(5);
 
     membershipsFail = false;
     const second: any = await customer_snapshot.handler(env, { customerId: 42 }, { ...CTX, correlation: 'next-corr' });
-    expect(env.ST_TRANSPORT.fetch).toHaveBeenCalledTimes(12);
+    expect(env.ST_TRANSPORT.fetch).toHaveBeenCalledTimes(10);
     expect(second._partial).toBe(false);
     expect(second._failures).toEqual([]);
     expect(second.memberships).toEqual([]);
@@ -169,6 +169,166 @@ describe('customer_snapshot', () => {
     const rlStub = env.ST_RATE_LIMITER.get.mock.results[0]?.value;
     expect(env.ST_RATE_LIMITER.get).toHaveBeenCalled();
     expect(rlStub.fetch).toHaveBeenCalled();
+  });
+
+  // ServiceTitan's memberships list ignores `customerId` (it takes `customerIds`)
+  // and its estimates list has no customer filter at all; both answered with
+  // other customers' rows.
+  it('scopes memberships with customerIds and estimates per customer location', async () => {
+    const env = makeEnv(async (url: string) => {
+      const ep = endpointOf(url);
+      if (ep.includes('/locations?')) return new Response(JSON.stringify({ data: [{ id: 7 }, { id: 8 }] }), { status: 200 });
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    const eps = endpoints(env);
+    expect(eps).toContain('/memberships/v2/tenant/000000000/memberships?customerIds=100&status=Active');
+    expect(eps).toContain('/sales/v2/tenant/000000000/estimates?locationId=7');
+    expect(eps).toContain('/sales/v2/tenant/000000000/estimates?locationId=8');
+    expect(eps.some((e) => e.includes('memberships?customerId=') || e.includes('estimates?customerId='))).toBe(false);
+  });
+
+  it("never lists another customer's memberships or estimates", async () => {
+    const env = makeEnv(async (url: string) => {
+      const ep = endpointOf(url);
+      let data: unknown[] = [];
+      if (ep.includes('/locations?')) data = [{ id: 7 }];
+      if (ep.includes('/memberships/v2/')) data = [{ id: 1, customerId: 100, status: 'Active' }, { id: 2, customerId: 200, status: 'Active' }];
+      // Same location, billed to two customers: only the requested one's row stays.
+      if (ep.includes('/estimates?')) data = [{ id: 11, customerId: 100, locationId: 7 }, { id: 12, customerId: 200, locationId: 7 }];
+      return new Response(JSON.stringify({ data }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    // A foreign membership means ServiceTitan ignored the filter: the section fails, not a filtered guess.
+    expect(result.memberships).toBeNull();
+    expect(result._failures).toEqual([expect.objectContaining({ call: 'memberships' })]);
+    expect(JSON.stringify(result._failures)).not.toContain('200');
+    // What the caller sees: the section name, the error class and a message that the filter was ignored.
+    expect(result._failures[0]).toMatchObject({ error_class: 'McpError', message: 'customer_snapshot: ServiceTitan ignored the customerId filter (asked 100)' });
+    expect(result.correlation).toBe('test-corr');
+    expect(result.estimates).toEqual([{ id: 11, customerId: 100, locationId: 7 }]);
+  });
+
+  it('fails the estimates section if ServiceTitan ignores locationId too', async () => {
+    const env = makeEnv(async (url: string) => {
+      const ep = endpointOf(url);
+      let data: unknown[] = [];
+      if (ep.includes('/locations?')) data = [{ id: 7 }];
+      if (ep.includes('/estimates?')) data = [{ id: 12, customerId: 100, locationId: 9 }];
+      return new Response(JSON.stringify({ data }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    expect(result.estimates).toBeNull();
+    expect(result._failures).toEqual([expect.objectContaining({ call: 'estimates' })]);
+  });
+
+  it('keeps estimates whose customerId matches as a number or numeric string, and reports dropped rows in _warnings', async () => {
+    const env = makeEnv(async (url: string) => {
+      const ep = endpointOf(url);
+      let data: unknown[] = [];
+      if (ep.includes('/locations?')) data = [{ id: 7 }];
+      if (ep.includes('/estimates?')) data = [
+        { id: 11, customerId: '100', locationId: 7 },
+        { id: 12, customerId: 200, locationId: 7 },
+        { id: 13, locationId: 7 },
+      ];
+      return new Response(JSON.stringify({ data }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    expect(result.estimates.map((e: any) => e.id)).toEqual([11]);
+    expect(result._warnings).toEqual([expect.stringMatching(/^estimates_rows_dropped: 2 /)]);
+  });
+
+  it('has no _warnings when nothing was dropped or skipped', async () => {
+    const result: any = await customer_snapshot.handler(makeEnv(liveOk([])), { customerId: 100 }, CTX);
+    expect(result._warnings).toBeUndefined();
+  });
+
+  it('reads estimates for the first 10 locations only, marks the section truncated and says how many were skipped', async () => {
+    const env = makeEnv(async (url: string) => {
+      const ep = endpointOf(url);
+      const data = ep.includes('/locations?') ? Array.from({ length: 12 }, (_, i) => ({ id: i + 1 })) : [];
+      return new Response(JSON.stringify({ data }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    expect(endpoints(env).filter((e) => e.includes('/estimates?'))).toHaveLength(10);
+    expect(result._truncated).toContain('estimates');
+    expect(result._warnings).toEqual([expect.stringMatching(/^estimates_locations_skipped: 2 /)]);
+  });
+
+  it('adds no skipped-locations warning when an estimates read fails', async () => {
+    const env = makeEnv(async (url: string) => {
+      const ep = endpointOf(url);
+      if (ep.includes('/locations?')) return new Response(JSON.stringify({ data: Array.from({ length: 12 }, (_, i) => ({ id: i + 1 })) }), { status: 200 });
+      if (ep.endsWith('estimates?locationId=3')) return new Response('down', { status: 503 });
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    expect(result.estimates).toBeNull();
+    expect(result._failures).toEqual([expect.objectContaining({ call: 'estimates', error_class: 'HTTPError' })]);
+    expect(result._warnings).toBeUndefined();
+  });
+
+  it('counts locations without a usable id as not read', async () => {
+    const env = makeEnv(async (url: string) => {
+      const ep = endpointOf(url);
+      const data = ep.includes('/locations?') ? [{ id: 7 }, { id: 'abc' }, { id: null }] : [];
+      return new Response(JSON.stringify({ data }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    expect(endpoints(env).filter((e) => e.includes('/estimates?'))).toEqual(['/sales/v2/tenant/000000000/estimates?locationId=7']);
+    expect(result._warnings).toEqual([expect.stringMatching(/^estimates_locations_skipped: 2 /)]);
+    expect(result._truncated).toContain('estimates');
+  });
+
+  it('accepts a location id sent as a numeric string', async () => {
+    const env = makeEnv(async (url: string) => {
+      const ep = endpointOf(url);
+      let data: unknown[] = [];
+      if (ep.includes('/locations?')) data = [{ id: '7' }];
+      if (ep.includes('/estimates?')) data = [{ id: 11, customerId: 100, locationId: 7 }];
+      return new Response(JSON.stringify({ data }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    expect(endpoints(env)).toContain('/sales/v2/tenant/000000000/estimates?locationId=7');
+    expect(result.estimates).toEqual([{ id: 11, customerId: 100, locationId: 7 }]);
+  });
+
+  it('says the skipped count is unknown when the locations list has more pages, and never says "0 location(s)"', async () => {
+    const env = makeEnv(async (url: string) => {
+      const ep = endpointOf(url);
+      if (ep.includes('/locations?')) return new Response(JSON.stringify({ data: [{ id: 1 }, { id: 2 }, { id: 3 }], hasMore: true }), { status: 200 });
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    expect(endpoints(env).filter((e) => e.includes('/estimates?'))).toHaveLength(3);
+    expect(result._truncated).toEqual(expect.arrayContaining(['locations', 'estimates']));
+    expect(result._warnings).toEqual([expect.stringMatching(/^estimates_locations_more_pages: .*unknown/)]);
+    expect(JSON.stringify(result._warnings)).not.toContain('0 location');
+  });
+
+  it('fails the estimates section, without reading estimates, when the locations read fails', async () => {
+    const env = makeEnv(async (url: string) => {
+      if (endpointOf(url).includes('/locations?')) return new Response('down', { status: 503 });
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    expect(result.locations).toBeNull();
+    expect(result.estimates).toBeNull();
+    expect(result._failures).toEqual(expect.arrayContaining([
+      expect.objectContaining({ call: 'locations', error_class: 'HTTPError' }),
+      expect.objectContaining({ call: 'estimates', error_class: 'DependencyError' }),
+    ]));
+    expect(endpoints(env).some((e) => e.includes('/estimates?'))).toBe(false);
+  });
+
+  it('reports a malformed memberships body as JSONParseError, like the other sections', async () => {
+    const env = makeEnv(async (url: string) => {
+      if (endpointOf(url).includes('/memberships/v2/')) return new Response('not json', { status: 200 });
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    const result: any = await customer_snapshot.handler(env, { customerId: 100 }, CTX);
+    expect(result._failures).toEqual([expect.objectContaining({ call: 'memberships', error_class: 'JSONParseError' })]);
   });
 
   it('transformResult caps long lists', () => {

@@ -9,17 +9,19 @@ export async function resolvePublicAuth(request: Request, env: Env): Promise<Aut
   const header = request.headers.get('authorization') ?? '';
   const token = BEARER_RE.exec(header)?.[1] ?? '';
   if (!token || !hasConfiguredSecret(env.MCP_TOKEN) || !(await timingSafeEqual(token, env.MCP_TOKEN))) {
-    return { authenticated: false, role: 'default', actor: 'anonymous', authMode: 'none' };
+    // The role is never used for an unauthenticated result (the caller gets 401);
+    // it is the least-privileged role so the code reads safely.
+    return { authenticated: false, role: 'readonly', actor: 'anonymous', authMode: 'none' };
   }
 
+  // Writes are opt-in: only an explicit MCP_TOKEN_ROLE="default" serves write
+  // tools. Unset, "readonly" or any other value serves read tools only.
   const role: Role =
     env.MCP_LOCKDOWN === 'true'
       ? 'lockdown'
-      : env.MCP_TOKEN_ROLE === undefined || env.MCP_TOKEN_ROLE === 'default'
+      : env.MCP_TOKEN_ROLE === 'default'
         ? 'default'
-        : env.MCP_TOKEN_ROLE === 'readonly'
-          ? 'readonly'
-          : 'readonly'; 
+        : 'readonly';
 
   return { authenticated: true, role, actor: 'mcp-token', principal: 'mcp-token', authMode: 'mcp-token' };
 }

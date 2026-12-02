@@ -32,8 +32,8 @@ export interface Env extends BackendEnv {
   ST_RATE_LIMIT_PER_SEC?: string; // StRateLimiter per-second budget; see wrangler.toml.example
   READONLY?: string; // "1" blocks confirmation before token consumption or ST writes
   MCP_LOCKDOWN?: string; // "true" → server enters lockdown / read-only mode
-  ST_TIMEZONE?: string; // IANA zone for "today" in list_jobs_today; unset = America/New_York
-  MCP_TOKEN_ROLE?: string; // "readonly" serves only read tools to MCP_TOKEN holders
+  ST_TIMEZONE?: string; // IANA zone for "today" in list_jobs_today and the list_memberships_expiring window; unset = America/New_York
+  MCP_TOKEN_ROLE?: string; // "default" turns write tools ON for MCP_TOKEN holders (it is no longer the default); unset or anything else serves read tools only
   VERIFY_BACKOFF_MS?: number[]; // test seam: waits between post-write verify-reads; default is 2s then 10s
   RETENTION_DAYS?: string; // days to keep audit_log/error_log/otel_span_queue/mcp_operations/mcp_report_queries rows; default 30
 

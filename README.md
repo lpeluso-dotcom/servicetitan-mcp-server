@@ -1,10 +1,10 @@
 # servicetitan-mcp-server
 
-A Model Context Protocol (MCP) server for the ServiceTitan public API. You deploy it to your own Cloudflare account with your own ServiceTitan app credentials. It gives an MCP client (Claude Code, Claude Desktop, or any client that speaks Streamable HTTP) read access to your ServiceTitan tenant plus a small set of writes that always preview first and need a confirmation token.
+A Model Context Protocol (MCP) server for the ServiceTitan public API. You deploy it to your own Cloudflare account with your own ServiceTitan app credentials. It gives an MCP client (Claude Code, Claude Desktop, or any client that speaks Streamable HTTP) read access to your ServiceTitan tenant. It also has a small set of writes, off unless you turn them on, that always preview first and need a confirmation token.
 
-> **Preview release.** This version is covered by unit tests and a local deploy check, but has not yet been run end to end against a live ServiceTitan tenant. Try it on a sandbox or integration tenant first, and please report problems through the repository issues.
+> **Preview release.** This version is covered by unit tests and a local deploy check, but has not yet been run end to end against a live ServiceTitan tenant. Try it on a sandbox or integration tenant first, and please report problems through the repository issues (security problems privately: see `SECURITY.md`).
 
-Version 0.2.0. MIT license.
+Version 0.3.0. MIT license.
 
 ## What you need
 
@@ -52,7 +52,7 @@ claude mcp add --transport http servicetitan https://<worker-name>.<your-account
 
 Other clients: Streamable HTTP endpoint `https://<worker-name>.<your-account-subdomain>.workers.dev/mcp` with header `Authorization: Bearer <MCP_TOKEN>`.
 
-To give token holders read tools only, deploy with `MCP_TOKEN_ROLE=readonly` (no writes reach a caller holding `MCP_TOKEN`). To remove every write tool for everyone, set `MCP_LOCKDOWN = "true"`.
+Token holders get read tools only unless you opt in to writes. To serve the write tools to callers holding `MCP_TOKEN`, set `MCP_TOKEN_ROLE = "default"` in `wrangler.toml` `[vars]`. Despite its name, `"default"` turns writes on; it is no longer what you get when the value is unset. Unset, `"readonly"`, or any other value serves read tools only. To remove every write tool for everyone, whatever `MCP_TOKEN_ROLE` says, set `MCP_LOCKDOWN = "true"`.
 
 ### Optional: per-user sign-in with Cloudflare Access
 
@@ -73,9 +73,8 @@ Instead of one shared token, users can sign in through Cloudflare Access with an
 | `add_job_note` | write | Append a note to a job. |
 | `create_estimate_template` | write | Create a new estimate template. |
 | `create_proposal_template` | write | Create a proposal template (a tiered set of estimate templates, for example Good/Better/Best). |
-| `create_recurring_service` | write | Create a recurring service under an active membership. |
 | `create_task` | write | Create a task linked to a job. |
-| `customer_snapshot` | read | Customer details, locations, jobs, memberships, estimates, and invoices in one call. Reports partial results if one read fails. |
+| `customer_snapshot` | read | Customer details, locations, jobs, memberships, estimates, and invoices in one call. Reports partial results if one read fails. Estimates come from the first 10 locations with a usable id; `_warnings` gives the number of locations not read, says it is unknown when the locations list has more pages, or both. |
 | `delete_estimate_template` | write | Soft-deactivates an estimate template (sets active=false) — reversible via update_estimate_template({templateId, active:true}). |
 | `delete_proposal_template` | write | Delete a proposal template. |
 | `dismiss_estimate` | write | Dismiss an estimate (status becomes Dismissed). |
@@ -87,7 +86,7 @@ Instead of one shared token, users can sign in through Cloudflare Access with an
 | `get_configurable_equipment_children` | read | Get the child equipment variations of a configurable (parent) equipment item. |
 | `get_customer` | read | Get a single ST customer by ID. |
 | `get_customer_locations` | read | Get service locations for a customer. |
-| `get_customer_membership` | read | Get memberships for a customer. |
+| `get_customer_membership` | read | Get memberships for one customer, all statuses unless active=true. Returns one ServiceTitan page and has no paging input: `has_more: true` means more exist than it returned. `_filtered` is `{ received, kept }` when the active=true re-check drops rows. |
 | `get_estimate` | read | Get full details for a single estimate including line items and status. |
 | `get_estimate_template` | read | Get full details for a single estimate template, including its line items. |
 | `get_form_submission` | read | Get a form submission by `formId` and `submissionId`. |
@@ -113,7 +112,7 @@ Instead of one shared token, users can sign in through Cloudflare Access with an
 | `list_invoices_job` | read | List all invoices for a specific job. |
 | `list_jobs_today` | read | List ServiceTitan jobs scheduled for TODAY in the configured time zone (ST_TIMEZONE, default America/New_York). |
 | `list_memberships_active` | read | List active memberships. |
-| `list_memberships_expiring` | read | List active memberships expiring within the next N days. |
+| `list_memberships_expiring` | read | List active memberships whose end date falls today through today + N days (calendar days in the tenant time zone). |
 | `list_non_job_events` | read | List non-job dispatch events (time-off, training, meetings) for technicians. |
 | `list_open_tasks` | read | List open (incomplete) tasks. |
 | `list_service_categories` | read | List pricebook categories and their nested subcategory trees. |
@@ -150,7 +149,7 @@ Instead of one shared token, users can sign in through Cloudflare Access with an
 | `update_estimate_template` | write | Update an estimate template. |
 | `update_proposal_template` | write | Update a proposal template. |
 
-Write tools need the bearer-token (`MCP_TOKEN`) login. OAuth sessions are read-only.
+A write happens only when all four hold: the caller uses the bearer-token (`MCP_TOKEN`) login, `MCP_TOKEN_ROLE = "default"` (this value turns writes on; unset means read-only), `MCP_LOCKDOWN` is not `"true"`, and `READONLY` is not `"1"`. The first three decide whether write tools are served at all; `READONLY = "1"` still serves them but refuses the confirming call. OAuth sessions are read-only.
 
 A write that ServiceTitan accepted but that the server could not read back is reported as outcome-unknown; check it in ServiceTitan before retrying.
 
@@ -158,7 +157,7 @@ A write that ServiceTitan accepted but that the server could not read back is re
 
 Every write takes two calls. The first, with `dryRun=true` (the default), returns a preview and a `confirmation_token`. The token expires after 15 minutes and is tied to the exact arguments and caller. The second call, with `dryRun=false` and that token, performs the write. Changing any argument invalidates the token. If a write's outcome is unknown, call `st_operation_status`; do not submit the write again.
 
-Deploy with `MCP_TOKEN_ROLE=readonly` and no write tool is served to `MCP_TOKEN` holders at all — only the tools marked **read** in the table above. The write tools are exactly the tools marked **write** there: every tool in `PUBLIC_TOOLS` (`src/tools/public-registry.ts`) with `isWrite: true`. One exception: readonly callers can still call `st_run_report` to cancel its own timed-out report query — that housekeeping call touches no business data.
+Writes are off by default. Unless `MCP_TOKEN_ROLE` is set to `"default"`, no write tool is served to `MCP_TOKEN` holders at all — only the tools marked **read** in the table above. The write tools are exactly the tools marked **write** there: every tool in `PUBLIC_TOOLS` (`src/tools/public-registry.ts`) with `isWrite: true`. One exception: readonly callers can still call `st_run_report` to cancel its own timed-out report query — that housekeeping call touches no business data.
 
 Set `READONLY=1` as an extra kill switch: it blocks every write at confirmation-token verification (the second, `dryRun=false` call), independent of `MCP_TOKEN_ROLE` and `MCP_LOCKDOWN`. Useful for freezing writes on a deploy without touching role config — for example a staging environment, or an emergency pause.
 
@@ -176,7 +175,9 @@ A daily cron (`[triggers]` in `wrangler.toml.example`) deletes expired or old ro
 - Proposal template `categoryIds` cannot be set through the public API. ServiceTitan's public API accepts the field and silently drops it, so `create_proposal_template` and `update_proposal_template` refuse it outright rather than pretend it took effect. Set categories in the ServiceTitan UI.
 - The payroll timesheets `technicianId` filter isn't supported. ServiceTitan's live job-timesheets endpoint cannot filter by `technicianId` (or `appointmentId` or the `arrived*` filters); `payroll_job_timesheets_list` rejects them. Pass `jobId` for one job, or page the tenant-wide list with `modifiedOnOrAfter` and filter the rows yourself.
 - Pricebook search scans a bounded number of pages and says so when it stops early. ServiceTitan has no server-side pricebook or template text search, so `search_pricebook_all` / `search_pricebook_services` / `search_materials` scan up to 3,200 rows per catalog (services, materials, equipment) and `search_pricebook_templates` scans up to 1,000 templates per kind; a scan that hits its page cap before finding every match reports it in `_warnings` instead of silently returning a partial result as if it were complete.
-- ServiceTitan list endpoints ignore filters they do not support and return unfiltered rows. Tools either refuse such filters outright or re-check the returned rows and report any removed rows in `_warnings`.
+- Some scans are bounded. `list_memberships_expiring` reads at most 10,000 Active memberships (40 reads of 250) on every call, including each page request, and reports a capped scan in `_warnings`. A full scan may fail on the Workers Free plan, which allows 50 subrequests per request: the scan makes up to 40 ServiceTitan reads plus a token fetch and rate-limiter calls, and has not been tested there. The failure would show as `internal_error`, or as `rate_limited` ("Quota coordination unavailable"), which retrying will not fix. Pass `customerId`, or use Workers Paid. `customer_snapshot` reads estimates for a customer's first 10 locations with a usable id only; the estimates section is then listed in `_truncated` and `_warnings` says how many locations were skipped, that the number is unknown when the locations list itself has more pages, or both.
+- `get_customer_membership` returns one ServiceTitan page and has no paging input; `has_more: true` means the customer has more memberships than it returned.
+- ServiceTitan list endpoints ignore filters they do not support and return unfiltered rows. Tools either refuse such filters outright (for example `locationId` on `list_memberships_active`), or re-check the returned rows. The membership tools fail the call (with `upstream_error`) if ServiceTitan returns another customer's membership; in `customer_snapshot` only that section fails and is reported in `_failures`. The caller's error carries a correlation ID; see Troubleshooting for how to look it up. `customer_snapshot` drops estimate rows that belong to another customer or carry no customer and reports the count in `_warnings`. The membership row check skips rows whose `customerId` is missing or null.
 - A price of 0 or blank can mean the item is priced dynamically, not that it is free or unpriced.
 - Not included in this release:
 
@@ -184,6 +185,7 @@ A daily cron (`[triggers]` in `wrangler.toml.example`) deletes expired or old ro
   - `get_service_breakout`: The exploded contents of a service kit are not available through ServiceTitan's public API.
   - `opportunities_list`: no public ServiceTitan endpoint
   - `opportunity_get`: no public ServiceTitan endpoint
+  - `create_recurring_service`: Removed: ServiceTitan's public Memberships API has no endpoint that creates a recurring service. Create recurring services in ServiceTitan or through a membership sale.
   - `assign_technicians`: Held back: ServiceTitan's appointment-assignment request contract (path and body field names) is not yet verified against a live tenant, and the two-step unassign/assign is not atomic.
 
 ## Forms kit
@@ -195,9 +197,23 @@ A daily cron (`[triggers]` in `wrangler.toml.example`) deletes expired or old ro
 A missing or invalid setup value (a secret you forgot to set, an unsupported
 `ST_BACKEND`, or an unset/placeholder `ST_TENANT_ID`) fails clearly, naming
 the exact variable — it never just shows up as a generic "Request failed"
-error. If a tool call fails and the reason isn't obvious from the response,
-run `npx wrangler tail` while you retry the call: configuration errors are
-logged there immediately, without needing to reproduce anything.
+error.
+
+If a tool call fails and the reason isn't obvious from the response, start
+from the correlation ID in the error (or the `correlation` field of a
+composite result; a result too large to return inline comes back as a
+summary with the same ID in `_result_id`). Look it up first in the D1
+tables: `audit_log` and `error_log` hold, between them, each call's
+correlation ID, tool, arguments, time and error code for `RETENTION_DAYS`
+(default 30). For a call that fails, the error code is inside the JSON in
+`audit_log.result` and `error_log.context`; a failed `customer_snapshot`
+section is in `error_log.context` as `failures`, with its message. For most `upstream_error` and `internal_error` failures
+that code is all that is recorded: the underlying reason is not stored.
+Workers Logs hold reason text for three cases only: the row filter check,
+the `get_job_history` response-shape check and configuration errors.
+Cloudflare keeps them 3 days on Workers Free and 7 days on Workers Paid; they
+need `[observability] enabled = true` in your `wrangler.toml`.
+`npx wrangler tail` shows log lines live only; it does not keep them.
 
 ## Development
 

@@ -1,7 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import { sell_estimate, unsell_estimate, dismiss_estimate } from '../estimates/update_estimate_status';
-import { create_recurring_service } from '../memberships/create_recurring_service';
 import { assign_technicians } from '../jobs/assign_technicians';
 import { PUBLIC_TOOLS, CUT_FROM_RELEASE_1 } from '../public-registry';
 import { filterToolsForRole } from '../role-filter';
@@ -105,29 +104,6 @@ describe('estimate status writes', () => {
   });
 });
 
-describe('create_recurring_service', () => {
-  const args = { membershipId: 5, serviceTypeId: 9, locationId: 3 };
-
-  it('dry run returns a token and makes no ST call', async () => {
-    const env = makeEnv(async () => { throw new Error('no ST call on dry run'); });
-    const dry: any = await create_recurring_service.handler(env, args, CTX);
-    expect(dry.dryRun).toBe(true);
-    expect(dry.confirmation_token).toMatch(/^create_recurring_service\|/);
-    expect(dry.st_endpoint).toBe('/memberships/v2/tenant/555/recurring-service-types/9/recurring-services');
-    expect(env.ST_TRANSPORT.fetch).not.toHaveBeenCalled();
-  });
-
-  it('confirm POSTs to the recurring-services endpoint', async () => {
-    const env = makeEnv(async () => ok());
-    const dry: any = await create_recurring_service.handler(env, args, CTX);
-    await create_recurring_service.handler(env, { ...args, dryRun: false, confirmation_token: dry.confirmation_token }, CTX);
-    const [body] = writes(env);
-    expect(body.endpoint).toBe('/memberships/v2/tenant/555/recurring-service-types/9/recurring-services');
-    expect(body.method).toBe('POST');
-    expect(body.payload).toEqual(args);
-  });
-});
-
 describe('assign_technicians', () => {
   const args = { appointmentId: 21, technicianIds: [4, 6] };
 
@@ -177,7 +153,7 @@ describe('assign_technicians', () => {
 });
 
 describe('registration and roles', () => {
-  const names = ['sell_estimate', 'unsell_estimate', 'dismiss_estimate', 'create_recurring_service'];
+  const names = ['sell_estimate', 'unsell_estimate', 'dismiss_estimate'];
 
   it('assign_technicians is held back from the registry, with its reason in CUT_FROM_RELEASE_1', () => {
     expect(PUBLIC_TOOLS.some((t) => t.name === 'assign_technicians')).toBe(false);
@@ -186,7 +162,12 @@ describe('registration and roles', () => {
     );
   });
 
-  it('all four are registered as staff writes', () => {
+  it('create_recurring_service is not registered, with its reason in CUT_FROM_RELEASE_1', () => {
+    expect(PUBLIC_TOOLS.some((t) => t.name === 'create_recurring_service')).toBe(false);
+    expect(CUT_FROM_RELEASE_1.create_recurring_service).toMatch(/no endpoint that creates a recurring service/);
+  });
+
+  it('all three are registered as staff writes', () => {
     for (const n of names) {
       const t = PUBLIC_TOOLS.find((x) => x.name === n);
       expect(t, n).toBeDefined();
@@ -195,7 +176,7 @@ describe('registration and roles', () => {
     }
   });
 
-  it('all four are hidden for readonly and lockdown', () => {
+  it('all three are hidden for readonly and lockdown', () => {
     for (const role of ['readonly', 'lockdown'] as const) {
       const visible = filterToolsForRole(PUBLIC_TOOLS, role).map((t) => t.name);
       for (const n of names) expect(visible, `${role}:${n}`).not.toContain(n);
