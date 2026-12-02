@@ -170,6 +170,47 @@ describe('createDirectBackend', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('refuses a read or write endpoint whose path the URL parser would rewrite, or that holds a #, before any outbound call', async () => {
+    const backend = createDirectBackend(ENV);
+    const bad = [
+      '/reporting/v2/tenant/000000000/report-category/x/../../../../../../crm/v2/tenant/555/customers?a=/reports/1/data/query',
+      '/reporting/v2/tenant/000000000/report-category/%2e%2e/reports/1/data/query',
+      '/reporting/v2/tenant/000000000/report-category/./reports',
+      '/reporting/v2/tenant/000000000/report-category/.\t./reports',
+      '/crm/v2/tenant/000000000/customers/a b',
+      '/crm/v2/tenant/000000000/customers/1#/notes',
+    ];
+    for (const endpoint of bad) {
+      const read = await backend.fetch(READ(endpoint), { method: 'POST', body: '{}' });
+      expect(read.status, endpoint).toBe(400);
+      expect(await read.json()).toMatchObject({ error: 'bad_endpoint' });
+      const write = await backend.fetch('https://proxy-backend/api/st/write', {
+        method: 'POST',
+        body: JSON.stringify({ endpoint, method: 'POST', payload: {} }),
+      });
+      expect(write.status, endpoint).toBe(400);
+      expect(await write.json()).toMatchObject({ error: 'bad_endpoint' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('still serves plain endpoints: dots and an encoded slash in the query, an encoded path segment, a newline in the path', async () => {
+    const backend = createDirectBackend(ENV);
+    for (const endpoint of [
+      '/jpm/v2/tenant/000000000/jobs?modifiedOnOrAfter=2026-01-01T00%3A00%3A00Z&search=..%2Fx',
+      `/reporting/v2/tenant/000000000/data-queries/${encodeURIComponent('tok/en+1=')}`,
+      // Some tools put the raw ST_TENANT_ID into the path; a trailing newline there must keep working.
+      '/jpm/v2/tenant/555\n/jobs/1/history',
+    ]) {
+      expect((await backend.fetch(READ(endpoint))).status, endpoint).toBe(200);
+    }
+    expect(apiCalls.map((c) => new URL(c.url).pathname)).toEqual([
+      '/jpm/v2/tenant/555/jobs',
+      '/reporting/v2/tenant/555/data-queries/tok%2Fen%2B1%3D',
+      '/jpm/v2/tenant/555/jobs/1/history',
+    ]);
+  });
+
   it('returns 404 for an unknown route without calling ServiceTitan', async () => {
     const backend = createDirectBackend(ENV);
     const resp = await backend.fetch('https://proxy-backend/api/st/legacy-route', { method: 'POST', body: '{}' });
